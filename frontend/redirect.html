@@ -1,0 +1,19 @@
+@'
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>StudyVault Authentication</title>
+</head>
+<body>
+  <p>Completing authentication...</p>
+  <script type="module">
+    import { broadcastResponseToMainFrame } from "@azure/msal-browser/redirect-bridge";
+
+    broadcastResponseToMainFrame().catch((error) => {
+      console.error("Authentication redirect error:", error);
+    });
+  </script>
+</body>
+</html>
+'@ | Set-Content -Encoding utf8 frontend/redirect.html
