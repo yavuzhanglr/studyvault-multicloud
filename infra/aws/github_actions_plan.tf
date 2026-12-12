@@ -9,11 +9,8 @@ data "aws_iam_policy_document" "github_actions_plan_trust" {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
     principals {
-      type = "Federated"
-
-      identifiers = [
-        aws_iam_openid_connect_provider.github_actions.arn
-      ]
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github_actions.arn]
     }
 
     condition {
@@ -25,7 +22,6 @@ data "aws_iam_policy_document" "github_actions_plan_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-
       values = [
         "repo:yavuzhanglr@80209192/studyvault-multicloud@1492764023:pull_request"
       ]
@@ -46,30 +42,24 @@ resource "aws_iam_role" "github_actions_plan" {
   }
 }
 
-
 # =========================================================
-# Read-only access to StudyVault infrastructure
+# PR Terraform planning permissions
 # =========================================================
 
 data "aws_iam_policy_document" "github_actions_plan_permissions" {
 
   # Read both Terraform state files.
   statement {
-    sid    = "ReadTerraformState"
-    effect = "Allow"
-
-    actions = [
-      "s3:GetObject"
-    ]
-
+    sid     = "ReadTerraformState"
+    effect  = "Allow"
+    actions = ["s3:GetObject"]
     resources = [
       "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/aws/terraform.tfstate",
       "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/azure/terraform.tfstate"
     ]
   }
 
-  # Terraform needs to create and release lock files.
-  # It cannot modify the actual state files.
+  # Manage state lock files only; never write the state files.
   statement {
     sid    = "ManageTerraformLocks"
     effect = "Allow"
@@ -100,7 +90,8 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     ]
   }
 
-  # Read StudyVault uploads bucket configuration.
+  # Read bucket-level configuration for the StudyVault uploads bucket.
+  # The bucket ARN deliberately does not grant object-level access.
   statement {
     sid    = "ReadStudyVaultStorage"
     effect = "Allow"
@@ -115,7 +106,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     ]
   }
 
-  # Read DynamoDB configuration.
+  # Read DynamoDB table configuration and metadata.
   statement {
     sid    = "ReadStudyVaultDatabase"
     effect = "Allow"
@@ -132,7 +123,8 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     ]
   }
 
-  # Read StudyVault Lambda configuration.
+  # Read Lambda function configuration and deployment metadata.
+  # No permission to update, invoke, or delete Lambda functions.
   statement {
     sid    = "ReadStudyVaultLambdas"
     effect = "Allow"
@@ -140,6 +132,8 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     actions = [
       "lambda:GetFunction",
       "lambda:GetFunctionConfiguration",
+      "lambda:GetFunctionCodeSigningConfig",
+      "lambda:GetFunctionConcurrency",
       "lambda:GetPolicy",
       "lambda:ListTags",
       "lambda:ListVersionsByFunction"
@@ -167,7 +161,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     ]
   }
 
-  # Read StudyVault IAM roles and inline policies.
+  # Read StudyVault IAM roles and their inline/attached policies.
   statement {
     sid    = "ReadStudyVaultIamRoles"
     effect = "Allow"
@@ -200,17 +194,12 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     ]
   }
 
+  # Read the GitHub Actions OIDC provider.
   statement {
-    sid    = "ReadGithubOidcProvider"
-    effect = "Allow"
-
-    actions = [
-      "iam:GetOpenIDConnectProvider"
-    ]
-
-    resources = [
-      aws_iam_openid_connect_provider.github_actions.arn
-    ]
+    sid       = "ReadGithubOidcProvider"
+    effect    = "Allow"
+    actions   = ["iam:GetOpenIDConnectProvider"]
+    resources = [aws_iam_openid_connect_provider.github_actions.arn]
   }
 
   statement {
@@ -225,15 +214,20 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     resources = ["*"]
   }
 
-  # Inspect Secrets Manager metadata, never retrieve secret values.
+  # Inspect secret metadata and resource policy.
+  # Deliberately excludes secretsmanager:GetSecretValue.
   statement {
     sid    = "DescribeTaskEncryptionSecret"
     effect = "Allow"
+
     actions = [
       "secretsmanager:DescribeSecret",
       "secretsmanager:GetResourcePolicy"
     ]
-    resources = [aws_secretsmanager_secret.task_encryption.arn]
+
+    resources = [
+      aws_secretsmanager_secret.task_encryption.arn
+    ]
   }
 
   statement {
@@ -256,7 +250,6 @@ resource "aws_iam_role_policy" "github_actions_plan" {
   role   = aws_iam_role.github_actions_plan.id
   policy = data.aws_iam_policy_document.github_actions_plan_permissions.json
 }
-
 
 # =========================================================
 # Output
