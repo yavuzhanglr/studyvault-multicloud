@@ -141,7 +141,8 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
       "lambda:GetFunction",
       "lambda:GetFunctionConfiguration",
       "lambda:GetPolicy",
-      "lambda:ListTags"
+      "lambda:ListTags",
+      "lambda:ListVersionsByFunction"
     ]
 
     resources = [
