@@ -20,6 +20,11 @@ resource "aws_dynamodb_table" "studyvault" {
     type = "S"
   }
 
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
   tags = {
     Project = "StudyVault"
     Demo    = "pipeline-run"
@@ -60,11 +65,8 @@ resource "aws_s3_bucket_cors_configuration" "uploads" {
 
   cors_rule {
     allowed_headers = ["*"]
-    allowed_methods = ["PUT", "GET", "HEAD"]
-    allowed_origins = [
-      var.studyvault_frontend_origin,
-      "https://studyvaultwebvg77m9.z1.web.core.windows.net"
-    ]
+    allowed_methods = ["POST", "GET", "HEAD"]
+    allowed_origins = distinct([var.studyvault_frontend_origin, "http://localhost:5173"])
     expose_headers  = ["ETag"]
     max_age_seconds = 3000
   }
