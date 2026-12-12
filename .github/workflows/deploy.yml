@@ -1,0 +1,193 @@
+
+name: StudyVault Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Prevent simultaneous production deployments.
+concurrency:
+  group: studyvault-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy StudyVault to AWS and Azure
+    runs-on: ubuntu-latest
+
+    if: github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+
+      TF_VAR_studyvault_entra_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+      TF_VAR_studyvault_entra_api_client_id: ${{ vars.STUDYVAULT_ENTRA_API_CLIENT_ID }}
+      TF_VAR_studyvault_frontend_origin: ${{ vars.STUDYVAULT_FRONTEND_ORIGIN }}
+      TF_VAR_studyvault_required_scope: ${{ vars.STUDYVAULT_REQUIRED_SCOPE }}
+
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_website_deployer_object_id: ${{ vars.AZURE_WEBSITE_DEPLOYER_OBJECT_ID }}
+
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+
+    steps:
+      # ---------------------------------------------------
+      # Checkout
+      # ---------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # ---------------------------------------------------
+      # Build frontend
+      # ---------------------------------------------------
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_ENTRA_TENANT_ID: ${{ vars.VITE_ENTRA_TENANT_ID }}
+          VITE_ENTRA_FRONTEND_CLIENT_ID: ${{ vars.VITE_ENTRA_FRONTEND_CLIENT_ID }}
+          VITE_ENTRA_API_SCOPE: ${{ vars.VITE_ENTRA_API_SCOPE }}
+          VITE_GA_MEASUREMENT_ID: ${{ vars.VITE_GA_MEASUREMENT_ID }}
+        run: npm run build
+
+      # ---------------------------------------------------
+      # Package AWS Lambda functions
+      # ---------------------------------------------------
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build Lambda deployment packages
+        run: |
+          rm -rf backend/dist/api_build backend/dist/processor_build
+
+          mkdir -p backend/dist/api_build
+          mkdir -p backend/dist/processor_build
+
+          python -m pip install \
+            --disable-pip-version-check \
+            --no-compile \
+            --only-binary=:all: \
+            --target backend/dist/api_build \
+            -r backend/api/requirements.txt
+
+          cp backend/api/handler.py backend/dist/api_build/handler.py
+          cp backend/processor/handler.py backend/dist/processor_build/handler.py
+
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
+
+          packages = [
+              (Path("backend/dist/api_build"), Path("backend/dist/api.zip")),
+              (Path("backend/dist/processor_build"), Path("backend/dist/processor.zip")),
+          ]
+
+          for source, destination in packages:
+              with ZipFile(destination, "w", compression=ZIP_DEFLATED) as archive:
+                  for file in sorted(source.rglob("*")):
+                      if not file.is_file():
+                          continue
+                      if "__pycache__" in file.parts or file.suffix in {".pyc", ".pyo"}:
+                          continue
+
+                      relative = file.relative_to(source).as_posix()
+                      info = ZipInfo(relative, date_time=(2020, 1, 1, 0, 0, 0))
+                      info.compress_type = ZIP_DEFLATED
+                      info.external_attr = 0o100644 << 16
+                      archive.writestr(info, file.read_bytes())
+
+              print(f"Created {destination}")
+          PY
+
+      # ---------------------------------------------------
+      # AWS deployment
+      # ---------------------------------------------------
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Authenticate to AWS through OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: StudyVaultDeployment
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: "065328824222"
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Initialize AWS Terraform
+        working-directory: infra/aws
+        run: terraform init -input=false
+
+      - name: Apply AWS infrastructure
+        working-directory: infra/aws
+        run: terraform apply -input=false -auto-approve
+
+      # ---------------------------------------------------
+      # Azure deployment
+      # ---------------------------------------------------
+      - name: Authenticate to Azure through OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure identity
+        run: az account show --output table
+
+      - name: Initialize Azure Terraform
+        working-directory: infra/azure
+        run: terraform init -input=false
+
+      - name: Apply Azure infrastructure
+        working-directory: infra/azure
+        run: terraform apply -input=false -auto-approve
+
+      # ---------------------------------------------------
+      # Upload frontend to Azure Storage static website
+      # ---------------------------------------------------
+      - name: Deploy frontend to Azure Storage
+        run: |
+          az storage blob upload-batch \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --auth-mode login \
+            --destination '$web' \
+            --source frontend/dist \
+            --overwrite
