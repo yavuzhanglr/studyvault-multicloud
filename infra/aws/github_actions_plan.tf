@@ -115,6 +115,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
       "s3:GetEncryptionConfiguration",
       "s3:GetBucketNotification",
       "s3:GetBucketPolicy",
+      "s3:GetBucketWebsite",
       "s3:ListBucket"
     ]
 
@@ -131,6 +132,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     actions = [
       "dynamodb:DescribeTable",
       "dynamodb:DescribeContinuousBackups",
+      "dynamodb:DescribeTimeToLive",
       "dynamodb:ListTagsOfResource"
     ]
 
