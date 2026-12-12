@@ -2,7 +2,7 @@
 
 StudyVault is a cloud-backed study planner for organizing study tasks and course materials. The **React frontend is hosted on Azure** (Storage static website), while the **API, database, private file storage, encryption secret, and event-driven file processor run on AWS**. **Microsoft Entra ID** authenticates users, and the AWS API validates delegated access tokens before touching any user data.
 
-Everything is provisioned with Terraform and deployed from GitHub Actions using OpenID Connect (OIDC) — no long-lived cloud credentials are stored in the repository.
+Cloud infrastructure across AWS and Azure is provisioned with Terraform and deployed through GitHub Actions using OpenID Connect (OIDC). Microsoft Entra app registrations, GA4 property configuration, and GitHub repository variables are maintained as external integration settings. No long-lived cloud credentials are stored in the repository.
 
 ## Live application
 
