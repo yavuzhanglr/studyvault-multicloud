@@ -295,9 +295,14 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   # -------------------------------------------------------
 
   statement {
-    sid     = "DescribeTaskEncryptionSecret"
-    effect  = "Allow"
-    actions = ["secretsmanager:DescribeSecret"]
+    sid    = "DescribeTaskEncryptionSecret"
+    effect = "Allow"
+
+    actions = [
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetResourcePolicy"
+    ]
+
     resources = [
       aws_secretsmanager_secret.task_encryption.arn
     ]
