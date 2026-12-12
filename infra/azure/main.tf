@@ -1,5 +1,3 @@
-# Get the identity currently authenticated with Azure CLI.
-data "azurerm_client_config" "current" {}
 
 # Generate a suffix to ensure a globally unique storage name.
 resource "random_string" "suffix" {
@@ -10,10 +8,7 @@ resource "random_string" "suffix" {
   numeric = true
 }
 
-# ------------------------------------------------
 # Resource group
-# ------------------------------------------------
-
 resource "azurerm_resource_group" "studyvault" {
   name     = var.resource_group_name
   location = var.location
@@ -25,16 +20,22 @@ resource "azurerm_resource_group" "studyvault" {
   }
 }
 
-# ------------------------------------------------
-# Azure Storage Account
-# ------------------------------------------------
+# Preserve the existing developer's website upload permission.
+resource "azurerm_role_assignment" "website_deployer" {
+  scope                = azurerm_resource_group.studyvault.id
+  role_definition_name = "Storage Blob Data Contributor"
 
+  principal_id   = var.website_deployer_object_id
+  principal_type = "User"
+}
+
+# Azure Storage Account
 resource "azurerm_storage_account" "website" {
   depends_on = [
     azurerm_role_assignment.website_deployer
   ]
-  name = "studyvaultweb${random_string.suffix.result}"
 
+  name                = "studyvaultweb${random_string.suffix.result}"
   resource_group_name = azurerm_resource_group.studyvault.name
   location            = azurerm_resource_group.studyvault.location
 
@@ -57,23 +58,10 @@ resource "azurerm_storage_account" "website" {
   }
 }
 
-# ------------------------------------------------
 # Static Website Hosting
-# ------------------------------------------------
-
 resource "azurerm_storage_account_static_website" "website" {
   storage_account_id = azurerm_storage_account.website.id
 
   index_document     = "index.html"
   error_404_document = "index.html"
-}
-
-# ------------------------------------------------
-# Allow the current Azure user to deploy website files
-# ------------------------------------------------
-
-resource "azurerm_role_assignment" "website_deployer" {
-  scope                = azurerm_resource_group.studyvault.id
-  role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = data.azurerm_client_config.current.object_id
 }

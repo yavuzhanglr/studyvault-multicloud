@@ -14,3 +14,8 @@ variable "resource_group_name" {
   type        = string
   default     = "studyvault-azure-rg"
 }
+
+variable "website_deployer_object_id" {
+  description = "Microsoft Entra object ID of the developer account used for manual website uploads"
+  type        = string
+}
