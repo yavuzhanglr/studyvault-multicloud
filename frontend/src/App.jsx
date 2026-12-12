@@ -1,4 +1,5 @@
 
+import ReactGA from "react-ga4";
 import { useState, useRef, useEffect } from "react";
 import { useMsal, useIsAuthenticated } from "@azure/msal-react";
 import { loginRequest } from "./authConfig";
@@ -48,8 +49,7 @@ function App() {
     account?.username ||
     null;
 
-
-    const navButtonStyle = {
+  const navButtonStyle = {
     background: "transparent",
     border: "none",
     color: "inherit",
@@ -91,8 +91,76 @@ function App() {
   const [authAction, setAuthAction] = useState(null);
   const authActionRef = useRef(null);
 
+  // GA4 initialization and page-view tracking guards.
+  const analyticsInitializedRef = useRef(false);
+  const lastTrackedViewRef = useRef(null);
+
   const completed = tasks.filter((task) => task.done).length;
   const pending = tasks.length - completed;
+
+  // Initialize Google Analytics once.
+  useEffect(() => {
+  const measurementId = import.meta.env.VITE_GA_MEASUREMENT_ID;
+
+
+  if (!measurementId) {
+    console.warn("[GA4] Measurement ID is missing.");
+    return;
+  }
+
+  if (analyticsInitializedRef.current) return;
+
+  try {
+    ReactGA.initialize(measurementId, {
+      gtagOptions: {
+        send_page_view: false,
+      },
+    });
+
+    analyticsInitializedRef.current = true;
+
+  } catch (error) {
+    console.error("[GA4] Initialization failed:", error);
+  }
+}, []);
+
+  // Send a page-view event whenever the user changes application views.
+  useEffect(() => {
+    if (!analyticsInitializedRef.current) return;
+
+    // Avoid duplicate initial page views in React Strict Mode.
+    if (lastTrackedViewRef.current === activeView) return;
+
+    const pageTitles = {
+      dashboard: "Dashboard",
+      tasks: "My Tasks",
+      materials: "Study Materials",
+    };
+
+    try {
+      ReactGA.send({
+        hitType: "pageview",
+        page: `/${activeView}`,
+        title: `StudyVault - ${pageTitles[activeView]}`,
+      });
+
+      lastTrackedViewRef.current = activeView;
+    } catch (error) {
+      console.warn("Could not send GA4 page view:", error);
+    }
+  }, [activeView]);
+
+  // Safely send a custom GA4 event.
+  // Analytics failures must never interrupt normal application operations.
+  function trackAnalyticsEvent(eventName, parameters = {}) {
+    if (!analyticsInitializedRef.current) return;
+
+    try {
+      ReactGA.event(eventName, parameters);
+    } catch (error) {
+      console.warn(`Could not send GA4 event "${eventName}":`, error);
+    }
+  }
 
   // Determine whether any files still need processing.
   const hasUploadingFiles = files.some(
@@ -324,6 +392,11 @@ function App() {
         subject,
       });
 
+      // Track the event only after AWS successfully creates the task.
+      trackAnalyticsEvent("task_created", {
+        subject,
+      });
+
       setTasks((current) => [
         ...current,
         normalizeTask(createdTask),
@@ -445,6 +518,18 @@ function App() {
     try {
       await uploadFile(instance, account, selectedFile);
 
+      // Track the event only after the S3 upload succeeds.
+      const dotIndex = selectedFile.name.lastIndexOf(".");
+      const fileExtension =
+        dotIndex >= 0
+          ? selectedFile.name.slice(dotIndex + 1).toLowerCase()
+          : "unknown";
+
+      trackAnalyticsEvent("material_uploaded", {
+        file_type: fileExtension,
+        file_size_bytes: selectedFile.size,
+      });
+
       const uploadedName = selectedFile.name;
 
       setSelectedFile(null);
@@ -467,7 +552,7 @@ function App() {
     }
   }
 
-      return (
+  return (
     <div className="app">
       <aside className="sidebar">
         <div className="brand">

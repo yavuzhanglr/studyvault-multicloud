@@ -12,8 +12,9 @@ import boto3
 import jwt
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+from cryptography.fernet import Fernet, InvalidToken
 from jwt import PyJWKClient
-from jwt.exceptions import InvalidTokenError, PyJWTError
+from jwt.exceptions import PyJWTError
 
 
 # ---------------------------------------------------------
@@ -30,11 +31,108 @@ logger.setLevel(logging.INFO)
 
 dynamodb = boto3.resource("dynamodb")
 s3 = boto3.client("s3")
+secrets_manager = boto3.client("secretsmanager")
 
 TASKS_TABLE = os.environ["TASKS_TABLE"]
 UPLOAD_BUCKET = os.environ["UPLOAD_BUCKET"]
+TASK_ENCRYPTION_SECRET_ARN = os.environ["TASK_ENCRYPTION_SECRET_ARN"]
 
 table = dynamodb.Table(TASKS_TABLE)
+
+# Cache the encryption object across warm Lambda invocations.
+_fernet = None
+
+
+# ---------------------------------------------------------
+# Task encryption — AWS Secrets Manager
+# ---------------------------------------------------------
+
+def get_fernet():
+    """
+    Retrieve the Fernet key from AWS Secrets Manager.
+
+    The key is cached for the lifetime of this Lambda execution
+    environment. The secret value itself is never logged.
+    """
+
+    global _fernet
+
+    if _fernet is not None:
+        return _fernet
+
+    result = secrets_manager.get_secret_value(
+        SecretId=TASK_ENCRYPTION_SECRET_ARN
+    )
+
+    secret_value = result.get("SecretString")
+
+    if not secret_value:
+        raise RuntimeError(
+            "Task encryption secret does not contain a SecretString"
+        )
+
+    try:
+        _fernet = Fernet(secret_value.strip().encode("utf-8"))
+    except (ValueError, TypeError) as error:
+        raise RuntimeError(
+            "Task encryption secret contains an invalid key"
+        ) from error
+
+    logger.info("Task encryption key loaded successfully")
+
+    return _fernet
+
+
+def encrypt_task_value(value):
+    """Encrypt a task field using the application encryption key."""
+
+    return get_fernet().encrypt(
+        value.encode("utf-8")
+    ).decode("utf-8")
+
+
+def decrypt_task_value(value):
+    """Decrypt a task field using the application encryption key."""
+
+    try:
+        return get_fernet().decrypt(
+            value.encode("utf-8")
+        ).decode("utf-8")
+    except InvalidToken as error:
+        logger.error("Task field decryption failed")
+        raise RuntimeError(
+            "Unable to decrypt stored task data"
+        ) from error
+
+
+def decrypt_task(item):
+    """
+    Return a task in the original frontend-compatible format.
+
+    Records without encryptionVersion are legacy plaintext records.
+    Records with encryptionVersion=1 contain encrypted title/subject.
+    """
+
+    task = dict(item)
+
+    encryption_version = task.get("encryptionVersion")
+
+    if encryption_version is None:
+        # Preserve compatibility with tasks created before encryption.
+        return task
+
+    if encryption_version != 1:
+        raise RuntimeError(
+            "Unsupported task encryption version"
+        )
+
+    task["title"] = decrypt_task_value(task["title"])
+    task["subject"] = decrypt_task_value(task["subject"])
+
+    # The frontend does not need to know about storage encryption.
+    task.pop("encryptionVersion", None)
+
+    return task
 
 
 # ---------------------------------------------------------
@@ -45,14 +143,11 @@ TENANT_ID = os.environ["TENANT_ID"].strip().lower()
 API_CLIENT_ID = os.environ["API_CLIENT_ID"].strip()
 REQUIRED_SCOPE = os.environ["REQUIRED_SCOPE"].strip()
 
-# Your current Entra Application ID URI is api://<API_CLIENT_ID>.
-# Override this environment variable if you change that URI.
 API_APP_ID_URI = os.environ.get(
     "API_APP_ID_URI",
     f"api://{API_CLIENT_ID}"
 ).strip()
 
-# Tenant-specific signing-key endpoints.
 JWKS_CLIENTS = {
     "1.0": PyJWKClient(
         f"https://login.microsoftonline.com/"
@@ -116,13 +211,8 @@ def authenticate(event):
     """
     Validate a Microsoft Entra delegated access token.
 
-    Supports Entra v1.0 and v2.0 token formats while enforcing:
-    - The configured tenant
-    - The expected token issuer
-    - The API audience
-    - The RS256 signature
-    - Token expiration
-    - The required delegated API scope
+    Enforces tenant, issuer, audience, RS256 signature,
+    expiration, and the required delegated API scope.
     """
 
     headers = event.get("headers") or {}
@@ -141,9 +231,6 @@ def authenticate(event):
     if not token:
         raise PermissionError("Missing bearer token")
 
-    # Decode claims without trusting them yet.
-    # These values are used only to select the appropriate
-    # tenant-specific validation configuration.
     unverified_claims = jwt.decode(
         token,
         options={
@@ -162,11 +249,11 @@ def authenticate(event):
     token_issuer = unverified_claims.get("iss")
     token_audience = unverified_claims.get("aud")
 
-    # Reject tokens from another tenant.
     if token_tenant != TENANT_ID:
-        raise InvalidTokenError("Token tenant does not match")
+        raise jwt.InvalidTokenError(
+            "Token tenant does not match"
+        )
 
-    # Select validation rules based on the token version.
     if token_version == "2.0":
         expected_issuer = (
             f"https://login.microsoftonline.com/"
@@ -174,8 +261,6 @@ def authenticate(event):
         )
 
         jwks_client = JWKS_CLIENTS["2.0"]
-
-        # Entra v2.0 access tokens use the API client ID as aud.
         allowed_audiences = [API_CLIENT_ID]
 
     elif token_version == "1.0":
@@ -184,16 +269,13 @@ def authenticate(event):
         )
 
         jwks_client = JWKS_CLIENTS["1.0"]
-
-        # Entra v1.0 tokens may use either the API client ID
-        # or the Application ID URI as their audience.
         allowed_audiences = [
             API_CLIENT_ID,
             API_APP_ID_URI,
         ]
 
     else:
-        raise InvalidTokenError(
+        raise jwt.InvalidTokenError(
             "Unsupported Microsoft Entra token version"
         )
 
@@ -204,15 +286,8 @@ def authenticate(event):
         token_audience,
     )
 
-    logger.info(
-        "Expected token issuer: %s",
-        expected_issuer,
-    )
-
-    # Retrieve the public signing key using the token's key ID.
     signing_key = jwks_client.get_signing_key_from_jwt(token)
 
-    # Verify the signature and all required security claims.
     claims = jwt.decode(
         token,
         signing_key.key,
@@ -230,11 +305,11 @@ def authenticate(event):
         },
     )
 
-    # Enforce tenant membership again after cryptographic validation.
     if str(claims.get("tid", "")).lower() != TENANT_ID:
-        raise InvalidTokenError("Token tenant does not match")
+        raise jwt.InvalidTokenError(
+            "Token tenant does not match"
+        )
 
-    # Verify the delegated permission requested by the frontend.
     granted_scopes = set(
         claims.get("scp", "").split()
     )
@@ -278,10 +353,14 @@ def get_request_body(event):
     try:
         parsed_body = json.loads(body)
     except json.JSONDecodeError as error:
-        raise ValueError("Invalid JSON request body") from error
+        raise ValueError(
+            "Invalid JSON request body"
+        ) from error
 
     if not isinstance(parsed_body, dict):
-        raise ValueError("Request body must be a JSON object")
+        raise ValueError(
+            "Request body must be a JSON object"
+        )
 
     return parsed_body
 
@@ -306,7 +385,7 @@ def get_method_and_path(event):
 # ---------------------------------------------------------
 
 def list_tasks(user_id):
-    """List tasks belonging to the authenticated user."""
+    """List and decrypt tasks belonging to the authenticated user."""
 
     result = table.query(
         KeyConditionExpression=(
@@ -315,11 +394,14 @@ def list_tasks(user_id):
         )
     )
 
-    return result.get("Items", [])
+    return [
+        decrypt_task(item)
+        for item in result.get("Items", [])
+    ]
 
 
 def create_task(user_id, body):
-    """Create a new study task."""
+    """Encrypt and create a new study task."""
 
     title = str(body.get("title", "")).strip()
     subject = str(body.get("subject", "")).strip()
@@ -335,6 +417,7 @@ def create_task(user_id, body):
 
     task_id = str(uuid.uuid4())
 
+    # Keep the API response in plaintext for frontend compatibility.
     item = {
         "PK": f"USER#{user_id}",
         "SK": f"TASK#{task_id}",
@@ -345,13 +428,21 @@ def create_task(user_id, body):
         "createdAt": datetime.now(timezone.utc).isoformat(),
     }
 
-    table.put_item(Item=item)
+    # Store encrypted task content in DynamoDB.
+    stored_item = {
+        **item,
+        "title": encrypt_task_value(title),
+        "subject": encrypt_task_value(subject),
+        "encryptionVersion": 1,
+    }
+
+    table.put_item(Item=stored_item)
 
     return item
 
 
 def update_task(user_id, task_id, body):
-    """Update the completion status of a task."""
+    """Update task completion status and decrypt the returned task."""
 
     if "done" not in body or not isinstance(body["done"], bool):
         raise ValueError(
@@ -374,7 +465,7 @@ def update_task(user_id, task_id, body):
         ReturnValues="ALL_NEW",
     )
 
-    return result["Attributes"]
+    return decrypt_task(result["Attributes"])
 
 
 def delete_task(user_id, task_id):
@@ -412,7 +503,6 @@ def create_upload_url(user_id, body):
     if content_type not in ALLOWED_CONTENT_TYPES:
         raise ValueError("Unsupported file type")
 
-    # Sanitize the filename before using it in an S3 object key.
     safe_filename = re.sub(
         r"[^a-zA-Z0-9._-]",
         "_",
@@ -439,7 +529,6 @@ def create_upload_url(user_id, body):
         "createdAt": now,
     }
 
-    # Record the upload before returning the presigned URL.
     table.put_item(Item=file_item)
 
     upload_url = s3.generate_presigned_url(
@@ -484,7 +573,6 @@ def lambda_handler(event, context):
 
     method, path = get_method_and_path(event)
 
-    # Handle browser CORS preflight requests.
     if method == "OPTIONS":
         return response(
             200,
@@ -492,28 +580,19 @@ def lambda_handler(event, context):
         )
 
     try:
-        # Authenticate every application request.
         claims = authenticate(event)
         user_id = get_user_id(claims)
 
         body = get_request_body(event)
 
-        # ---------------------------------------------
         # GET /tasks
-        # ---------------------------------------------
-
         if method == "GET" and path == "/tasks":
             return response(
                 200,
-                {
-                    "tasks": list_tasks(user_id)
-                },
+                {"tasks": list_tasks(user_id)},
             )
 
-        # ---------------------------------------------
         # POST /tasks
-        # ---------------------------------------------
-
         if method == "POST" and path == "/tasks":
             task = create_task(user_id, body)
 
@@ -522,10 +601,7 @@ def lambda_handler(event, context):
                 task,
             )
 
-        # ---------------------------------------------
         # PATCH /tasks/{taskId}
-        # ---------------------------------------------
-
         if method == "PATCH" and path.startswith("/tasks/"):
             task_id = path.split("/")[-1]
 
@@ -546,10 +622,7 @@ def lambda_handler(event, context):
                 task,
             )
 
-        # ---------------------------------------------
         # DELETE /tasks/{taskId}
-        # ---------------------------------------------
-
         if method == "DELETE" and path.startswith("/tasks/"):
             task_id = path.split("/")[-1]
 
@@ -569,10 +642,7 @@ def lambda_handler(event, context):
                 result,
             )
 
-        # ---------------------------------------------
         # POST /files/upload-url
-        # ---------------------------------------------
-
         if method == "POST" and path == "/files/upload-url":
             result = create_upload_url(
                 user_id,
@@ -584,30 +654,17 @@ def lambda_handler(event, context):
                 result,
             )
 
-        # ---------------------------------------------
         # GET /files
-        # ---------------------------------------------
-
         if method == "GET" and path == "/files":
             return response(
                 200,
-                {
-                    "files": list_files(user_id)
-                },
+                {"files": list_files(user_id)},
             )
-
-        # ---------------------------------------------
-        # Unknown route
-        # ---------------------------------------------
 
         return response(
             404,
             {"error": "Route not found"},
         )
-
-    # ---------------------------------------------
-    # Authentication errors
-    # ---------------------------------------------
 
     except PermissionError as error:
         logger.warning(
@@ -622,9 +679,8 @@ def lambda_handler(event, context):
 
     except PyJWTError as error:
         logger.warning(
-            "JWT validation failed: %s: %s",
+            "JWT validation failed: %s",
             type(error).__name__,
-            error,
         )
 
         return response(
@@ -632,19 +688,11 @@ def lambda_handler(event, context):
             {"error": "Invalid or expired access token"},
         )
 
-    # ---------------------------------------------
-    # Invalid request errors
-    # ---------------------------------------------
-
     except ValueError as error:
         return response(
             400,
             {"error": str(error)},
         )
-
-    # ---------------------------------------------
-    # AWS service errors
-    # ---------------------------------------------
 
     except ClientError as error:
         error_code = (
@@ -666,10 +714,6 @@ def lambda_handler(event, context):
             500,
             {"error": "An AWS service error occurred"},
         )
-
-    # ---------------------------------------------
-    # Unexpected errors
-    # ---------------------------------------------
 
     except Exception:
         logger.exception("Unexpected API error")

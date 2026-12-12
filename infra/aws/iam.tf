@@ -20,6 +20,7 @@ resource "aws_iam_role" "api_lambda" {
 
 # API Lambda permissions
 data "aws_iam_policy_document" "api_lambda" {
+  # DynamoDB access
   statement {
     effect = "Allow"
 
@@ -34,6 +35,7 @@ data "aws_iam_policy_document" "api_lambda" {
     resources = [aws_dynamodb_table.studyvault.arn]
   }
 
+  # S3 upload access
   statement {
     effect = "Allow"
 
@@ -42,6 +44,19 @@ data "aws_iam_policy_document" "api_lambda" {
     ]
 
     resources = ["${aws_s3_bucket.uploads.arn}/uploads/*"]
+  }
+
+  # Retrieve task encryption key
+  statement {
+    effect = "Allow"
+
+    actions = [
+      "secretsmanager:GetSecretValue"
+    ]
+
+    resources = [
+      aws_secretsmanager_secret.task_encryption.arn
+    ]
   }
 }
 

@@ -37,12 +37,13 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      TASKS_TABLE    = aws_dynamodb_table.studyvault.name
-      UPLOAD_BUCKET  = aws_s3_bucket.uploads.bucket
-      TENANT_ID      = var.studyvault_entra_tenant_id
-      API_CLIENT_ID  = var.studyvault_entra_api_client_id
-      REQUIRED_SCOPE = var.studyvault_required_scope
-      ALLOWED_ORIGIN = var.studyvault_frontend_origin
+      TASKS_TABLE                = aws_dynamodb_table.studyvault.name
+      UPLOAD_BUCKET              = aws_s3_bucket.uploads.bucket
+      TENANT_ID                  = var.studyvault_entra_tenant_id
+      API_CLIENT_ID              = var.studyvault_entra_api_client_id
+      REQUIRED_SCOPE             = var.studyvault_required_scope
+      ALLOWED_ORIGIN             = var.studyvault_frontend_origin
+      TASK_ENCRYPTION_SECRET_ARN = aws_secretsmanager_secret.task_encryption.arn
     }
   }
 }
