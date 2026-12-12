@@ -106,16 +106,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
     effect = "Allow"
 
     actions = [
-      "s3:GetBucketLocation",
-      "s3:GetBucketVersioning",
-      "s3:GetBucketAcl",
-      "s3:GetBucketTagging",
-      "s3:GetBucketCORS",
-      "s3:GetBucketPublicAccessBlock",
-      "s3:GetEncryptionConfiguration",
-      "s3:GetBucketNotification",
-      "s3:GetBucketPolicy",
-      "s3:GetBucketWebsite",
+      "s3:Get*",
       "s3:ListBucket"
     ]
 
