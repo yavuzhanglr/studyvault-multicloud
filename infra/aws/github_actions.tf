@@ -30,7 +30,6 @@ data "aws_iam_policy_document" "github_actions_trust" {
 
     principals {
       type = "Federated"
-
       identifiers = [
         aws_iam_openid_connect_provider.github_actions.arn
       ]
@@ -39,14 +38,12 @@ data "aws_iam_policy_document" "github_actions_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:aud"
-
-      values = ["sts.amazonaws.com"]
+      values   = ["sts.amazonaws.com"]
     }
 
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-
       values = [
         "repo:yavuzhanglr@80209192/studyvault-multicloud@1492764023:ref:refs/heads/main"
       ]
@@ -88,7 +85,6 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   }
 
   # Terraform backend needs to list the state bucket.
-  # Object-level access remains restricted below.
   statement {
     sid       = "TerraformStateBucketList"
     effect    = "Allow"
@@ -96,8 +92,7 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     resources = ["arn:aws:s3:::studyvault-tfstate-c1c04c99"]
   }
 
-  # Read and update only the AWS Terraform state.
-  # Deleting the state file is deliberately not allowed.
+  # Read and update only the Terraform state files.
   statement {
     sid    = "TerraformStateObjects"
     effect = "Allow"
@@ -113,8 +108,7 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
   }
 
-  # Native S3 Terraform lock file.
-  # DeleteObject is necessary to release the state lock.
+  # Native S3 Terraform lock files.
   statement {
     sid    = "TerraformLockFile"
     effect = "Allow"
@@ -132,7 +126,9 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   }
 
   # -------------------------------------------------------
-  # S3: Manage bucket configuration, not uploaded objects.
+  # S3: Manage StudyVault bucket configuration.
+  # Read access is limited to bucket-level configuration.
+  # No access to uploaded object contents is granted here.
   # -------------------------------------------------------
 
   statement {
@@ -140,19 +136,13 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     effect = "Allow"
 
     actions = [
-      "s3:CreateBucket",
-      "s3:GetBucketLocation",
+      "s3:Get*",
       "s3:ListBucket",
-      "s3:GetBucketAcl",
-      "s3:GetBucketTagging",
+      "s3:CreateBucket",
       "s3:PutBucketTagging",
-      "s3:GetBucketCORS",
       "s3:PutBucketCORS",
-      "s3:GetBucketPublicAccessBlock",
       "s3:PutBucketPublicAccessBlock",
-      "s3:GetEncryptionConfiguration",
       "s3:PutEncryptionConfiguration",
-      "s3:GetBucketNotification",
       "s3:PutBucketNotification"
     ]
 
@@ -197,11 +187,9 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   # -------------------------------------------------------
 
   statement {
-    sid    = "ManageStudyVaultLambdas"
-    effect = "Allow"
-
+    sid     = "ManageStudyVaultLambdas"
+    effect  = "Allow"
     actions = ["lambda:*"]
-
     resources = [
       "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:studyvault-*"
     ]
@@ -219,11 +207,9 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   # -------------------------------------------------------
 
   statement {
-    sid    = "ManageStudyVaultApiGateway"
-    effect = "Allow"
-
+    sid     = "ManageStudyVaultApiGateway"
+    effect  = "Allow"
     actions = ["apigateway:*"]
-
     resources = [
       "arn:aws:apigateway:${var.aws_region}::/apis*"
     ]
@@ -231,7 +217,6 @@ data "aws_iam_policy_document" "github_actions_permissions" {
 
   # -------------------------------------------------------
   # IAM: Read existing StudyVault Lambda execution roles.
-  # GitHub Actions cannot modify IAM roles or policies.
   # -------------------------------------------------------
 
   statement {
@@ -251,8 +236,6 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
   }
 
-  # Read the AWS-managed Lambda logging policy
-  # attached to the existing execution roles.
   statement {
     sid    = "ReadLambdaLoggingPolicy"
     effect = "Allow"
@@ -268,13 +251,9 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   }
 
   statement {
-    sid    = "ReadIamIdentityProvider"
-    effect = "Allow"
-
-    actions = [
-      "iam:GetOpenIDConnectProvider"
-    ]
-
+    sid     = "ReadIamIdentityProvider"
+    effect  = "Allow"
+    actions = ["iam:GetOpenIDConnectProvider"]
     resources = [
       aws_iam_openid_connect_provider.github_actions.arn
     ]
@@ -295,13 +274,9 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   # Pass only the two existing Lambda execution roles,
   # and only to the Lambda service.
   statement {
-    sid    = "PassStudyVaultLambdaRoles"
-    effect = "Allow"
-
-    actions = [
-      "iam:PassRole"
-    ]
-
+    sid     = "PassStudyVaultLambdaRoles"
+    effect  = "Allow"
+    actions = ["iam:PassRole"]
     resources = [
       "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/studyvault-api-lambda-role",
       "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/studyvault-processor-lambda-role"
@@ -310,9 +285,22 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-
-      values = ["lambda.amazonaws.com"]
+      values   = ["lambda.amazonaws.com"]
     }
+  }
+
+  # -------------------------------------------------------
+  # Secrets Manager: inspect encryption secret metadata.
+  # Does NOT permit retrieving the encryption key.
+  # -------------------------------------------------------
+
+  statement {
+    sid     = "DescribeTaskEncryptionSecret"
+    effect  = "Allow"
+    actions = ["secretsmanager:DescribeSecret"]
+    resources = [
+      aws_secretsmanager_secret.task_encryption.arn
+    ]
   }
 
   # -------------------------------------------------------
