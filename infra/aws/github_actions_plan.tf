@@ -114,6 +114,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
       "s3:GetBucketPublicAccessBlock",
       "s3:GetEncryptionConfiguration",
       "s3:GetBucketNotification",
+      "s3:GetBucketPolicy",
       "s3:ListBucket"
     ]
 
@@ -129,6 +130,7 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
 
     actions = [
       "dynamodb:DescribeTable",
+      "dynamodb:DescribeContinuousBackups",
       "dynamodb:ListTagsOfResource"
     ]
 
@@ -231,9 +233,12 @@ data "aws_iam_policy_document" "github_actions_plan_permissions" {
 
   # Inspect Secrets Manager metadata, never retrieve secret values.
   statement {
-    sid       = "DescribeTaskEncryptionSecret"
-    effect    = "Allow"
-    actions   = ["secretsmanager:DescribeSecret"]
+    sid    = "DescribeTaskEncryptionSecret"
+    effect = "Allow"
+    actions = [
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetResourcePolicy"
+    ]
     resources = [aws_secretsmanager_secret.task_encryption.arn]
   }
 
