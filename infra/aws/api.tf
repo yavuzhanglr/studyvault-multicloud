@@ -56,7 +56,7 @@ resource "aws_apigatewayv2_api" "http" {
   cors_configuration {
     allow_origins = [
       var.studyvault_frontend_origin,
-      "https://studyvaultwebvg77m9.z1.web.core.windows.net"
+      "http://localhost:5173"
     ]
 
     allow_methods = [
