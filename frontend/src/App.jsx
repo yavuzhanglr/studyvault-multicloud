@@ -167,73 +167,104 @@ function App() {
     (file) => file.status === "UPLOADING"
   );
 
+  
   // Load tasks and files whenever the authenticated account changes.
-useEffect(() => {
-  let cancelled = false;
+  useEffect(() => {
+    let cancelled = false;
 
-  if (!isAuthenticated || !account) {
-    return;
-  }
+    if (!isAuthenticated || !accountKey) {
+      return;
+    }
 
-  // Defer state updates until after the effect has completed.
-  Promise.resolve().then(() => {
-    if (cancelled) return;
+    // Resolve the account from MSAL using its stable identifier.
+    const currentAccount =
+      instance.getActiveAccount() ||
+      instance.getAllAccounts().find(
+        (candidate) =>
+          (candidate.homeAccountId ||
+            candidate.localAccountId ||
+            candidate.username) === accountKey
+      );
 
-    setTasksLoading(true);
-    setFilesLoading(true);
-    setTaskError("");
-    setFileError("");
+    if (!currentAccount) {
+      return;
+    }
 
-    getTasks(instance, account)
-      .then((items) => {
-        if (!cancelled) {
-          setTasks(items.map(normalizeTask));
-        }
-      })
-      .catch((error) => {
-        console.error("Could not load tasks:", error);
+    async function loadData() {
+      setTasksLoading(true);
+      setFilesLoading(true);
+      setTaskError("");
+      setFileError("");
 
-        if (!cancelled) {
-          setTaskError(error.message || "Could not load your tasks.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setTasksLoading(false);
-        }
-      });
+      const taskPromise = getTasks(instance, currentAccount)
+        .then((items) => {
+          if (!cancelled) {
+            setTasks(items.map(normalizeTask));
+          }
+        })
+        .catch((error) => {
+          console.error("Could not load tasks:", error);
 
-    getFiles(instance, account)
-      .then((items) => {
-        if (!cancelled) {
-          setFiles(items);
-        }
-      })
-      .catch((error) => {
-        console.error("Could not load files:", error);
+          if (!cancelled) {
+            setTaskError(error.message || "Could not load your tasks.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setTasksLoading(false);
+          }
+        });
 
-        if (!cancelled) {
-          setFileError(
-            error.message || "Could not load your study materials."
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setFilesLoading(false);
-        }
-      });
-  });
+      const filePromise = getFiles(instance, currentAccount)
+        .then((items) => {
+          if (!cancelled) {
+            setFiles(items);
+          }
+        })
+        .catch((error) => {
+          console.error("Could not load files:", error);
 
-  return () => {
-    cancelled = true;
-  };
-}, [isAuthenticated, account, instance]);
+          if (!cancelled) {
+            setFileError(
+              error.message || "Could not load your study materials."
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setFilesLoading(false);
+          }
+        });
 
+      await Promise.all([taskPromise, filePromise]);
+    }
+
+    loadData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, accountKey, instance]);
+
+
+  
   // Automatically poll file processing status.
   // Poll every 2.5 seconds while at least one file is UPLOADING.
   useEffect(() => {
-    if (!isAuthenticated || !account || !hasUploadingFiles) {
+    if (!isAuthenticated || !accountKey || !hasUploadingFiles) {
+      return;
+    }
+
+    const currentAccount =
+      instance.getActiveAccount() ||
+      instance.getAllAccounts().find(
+        (candidate) =>
+          (candidate.homeAccountId ||
+            candidate.localAccountId ||
+            candidate.username) === accountKey
+      );
+
+    if (!currentAccount) {
       return;
     }
 
@@ -242,14 +273,12 @@ useEffect(() => {
 
     async function pollFiles() {
       try {
-        const latestFiles = await getFiles(instance, account);
+        const latestFiles = await getFiles(instance, currentAccount);
 
-        // Ignore responses after logout or account changes.
         if (cancelled) return;
 
         setFiles(latestFiles);
 
-        // Continue polling only if processing is still underway.
         const stillUploading = latestFiles.some(
           (file) => file.status === "UPLOADING"
         );
@@ -260,27 +289,20 @@ useEffect(() => {
       } catch (error) {
         console.error("File status polling failed:", error);
 
-        // Retry after 5 seconds if a temporary API error occurs.
         if (!cancelled) {
           timeoutId = window.setTimeout(pollFiles, 5000);
         }
       }
     }
 
-    // Start the first check after 2.5 seconds.
     timeoutId = window.setTimeout(pollFiles, 2500);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [
-    isAuthenticated,
-    accountKey,
-    account,
-    instance,
-    hasUploadingFiles,
-  ]);
+  }, [isAuthenticated, accountKey, instance, hasUploadingFiles]);
+
 
   // Microsoft sign-in.
   async function signIn() {
