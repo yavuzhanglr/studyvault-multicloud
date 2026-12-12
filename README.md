@@ -12,6 +12,8 @@ Cloud infrastructure across AWS and Azure is provisioned with Terraform and depl
 | API (AWS) | `https://avqpu0viph.execute-api.eu-north-1.amazonaws.com` |
 
 API Gateway CORS permits the Azure frontend origin and the local Vite origin (`http://localhost:5173`).
+Demo video
+[Watch the StudyVault project demonstration on YouTube](https://www.youtube.com/watch?v=emRPUegMaCQ).
 
 ## Table of contents
 
