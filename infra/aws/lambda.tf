@@ -37,7 +37,7 @@ resource "aws_s3_bucket_notification" "uploads" {
 
   lambda_function {
     lambda_function_arn = aws_lambda_function.file_processor.arn
-    events              = ["s3:ObjectCreated:Put"]
+    events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "uploads/"
   }
 

@@ -6,13 +6,14 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import quote
 
 import boto3
 import jwt
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from jwt import PyJWKClient
 from jwt.exceptions import PyJWTError
 
@@ -72,7 +73,10 @@ def get_fernet():
         )
 
     try:
-        _fernet = Fernet(secret_value.strip().encode("utf-8"))
+        keys = json.loads(secret_value) if secret_value.lstrip().startswith("[") else [secret_value]
+        if not isinstance(keys, list) or not keys or not all(isinstance(key, str) for key in keys):
+            raise ValueError("Invalid key list")
+        _fernet = MultiFernet([Fernet(key.strip().encode("utf-8")) for key in keys])
     except (ValueError, TypeError) as error:
         raise RuntimeError(
             "Task encryption secret contains an invalid key"
@@ -188,6 +192,12 @@ MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 # HTTP response helper
 # ---------------------------------------------------------
 
+def encode_json(value):
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    raise TypeError(f"Unsupported JSON type: {type(value).__name__}")
+
+
 def response(status_code, body):
     """Create an API Gateway HTTP API response."""
 
@@ -199,7 +209,7 @@ def response(status_code, body):
             "Access-Control-Allow-Headers": "Authorization,Content-Type",
             "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
         },
-        "body": json.dumps(body, default=str),
+        "body": json.dumps(body, default=encode_json),
     }
 
 
@@ -224,12 +234,12 @@ def authenticate(event):
     )
 
     if not authorization.startswith("Bearer "):
-        raise PermissionError("Missing bearer token")
+        raise jwt.InvalidTokenError("Missing bearer token")
 
     token = authorization.split(" ", 1)[1].strip()
 
     if not token:
-        raise PermissionError("Missing bearer token")
+        raise jwt.InvalidTokenError("Missing bearer token")
 
     unverified_claims = jwt.decode(
         token,
@@ -384,20 +394,24 @@ def get_method_and_path(event):
 # Task operations — DynamoDB
 # ---------------------------------------------------------
 
+def query_items(user_id, prefix):
+    params = {"KeyConditionExpression": Key("PK").eq(f"USER#{user_id}") & Key("SK").begins_with(prefix)}
+    while True:
+        result = table.query(**params)
+        yield from result.get("Items", [])
+        if not result.get("LastEvaluatedKey"):
+            break
+        params["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+
+
+def public_task(item):
+    return {key: item[key] for key in ("taskId", "title", "subject", "done", "createdAt") if key in item}
+
+
 def list_tasks(user_id):
     """List and decrypt tasks belonging to the authenticated user."""
 
-    result = table.query(
-        KeyConditionExpression=(
-            Key("PK").eq(f"USER#{user_id}")
-            & Key("SK").begins_with("TASK#")
-        )
-    )
-
-    return [
-        decrypt_task(item)
-        for item in result.get("Items", [])
-    ]
+    return [public_task(decrypt_task(item)) for item in query_items(user_id, "TASK#")]
 
 
 def create_task(user_id, body):
@@ -438,7 +452,7 @@ def create_task(user_id, body):
 
     table.put_item(Item=stored_item)
 
-    return item
+    return public_task(item)
 
 
 def update_task(user_id, task_id, body):
@@ -465,7 +479,7 @@ def update_task(user_id, task_id, body):
         ReturnValues="ALL_NEW",
     )
 
-    return decrypt_task(result["Attributes"])
+    return public_task(decrypt_task(result["Attributes"]))
 
 
 def delete_task(user_id, task_id):
@@ -525,43 +539,29 @@ def create_upload_url(user_id, body):
         "filename": safe_filename,
         "contentType": content_type,
         "status": "UPLOADING",
+        "expiresAt": int(datetime.now(timezone.utc).timestamp()) + 86400,
         "objectKey": object_key,
         "createdAt": now,
     }
 
     table.put_item(Item=file_item)
 
-    upload_url = s3.generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": UPLOAD_BUCKET,
-            "Key": object_key,
-            "ContentType": content_type,
-        },
+    policy = s3.generate_presigned_post(
+        UPLOAD_BUCKET, object_key,
+        Fields={"Content-Type": content_type},
+        Conditions=[{"Content-Type": content_type}, ["content-length-range", 1, MAX_FILE_SIZE]],
         ExpiresIn=300,
     )
-
-    return {
-        "fileId": file_id,
-        "filename": safe_filename,
-        "uploadUrl": upload_url,
-        "objectKey": object_key,
-        "expiresIn": 300,
-        "maxFileSize": MAX_FILE_SIZE,
-    }
+    return {"fileId": file_id, "filename": safe_filename, "uploadUrl": policy["url"],
+            "uploadFields": policy["fields"], "expiresIn": 300, "maxFileSize": MAX_FILE_SIZE}
 
 
 def list_files(user_id):
     """List uploaded-file metadata belonging to the user."""
 
-    result = table.query(
-        KeyConditionExpression=(
-            Key("PK").eq(f"USER#{user_id}")
-            & Key("SK").begins_with("FILE#")
-        )
-    )
-
-    return result.get("Items", [])
+    fields = ("fileId", "filename", "contentType", "status", "createdAt", "processedAt", "fileSize", "sha256")
+    return [{key: item[key] for key in fields if key in item}
+            for item in query_items(user_id, "FILE#")]
 
 
 # ---------------------------------------------------------
@@ -603,7 +603,7 @@ def lambda_handler(event, context):
 
         # PATCH /tasks/{taskId}
         if method == "PATCH" and path.startswith("/tasks/"):
-            task_id = path.split("/")[-1]
+            task_id = (event.get("pathParameters") or {}).get("id")
 
             if not task_id:
                 return response(
@@ -624,7 +624,7 @@ def lambda_handler(event, context):
 
         # DELETE /tasks/{taskId}
         if method == "DELETE" and path.startswith("/tasks/"):
-            task_id = path.split("/")[-1]
+            task_id = (event.get("pathParameters") or {}).get("id")
 
             if not task_id:
                 return response(

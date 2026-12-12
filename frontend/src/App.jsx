@@ -417,9 +417,7 @@ setSelectedFile(null);
       });
 
       // Track the event only after AWS successfully creates the task.
-      trackAnalyticsEvent("task_created", {
-        subject,
-      });
+      trackAnalyticsEvent("task_created", {});
 
       setTasks((current) => [
         ...current,
@@ -543,16 +541,7 @@ setSelectedFile(null);
       await uploadFile(instance, account, selectedFile);
 
       // Track the event only after the S3 upload succeeds.
-      const dotIndex = selectedFile.name.lastIndexOf(".");
-      const fileExtension =
-        dotIndex >= 0
-          ? selectedFile.name.slice(dotIndex + 1).toLowerCase()
-          : "unknown";
-
-      trackAnalyticsEvent("material_uploaded", {
-        file_type: fileExtension,
-        file_size_bytes: selectedFile.size,
-      });
+      trackAnalyticsEvent("material_uploaded", {});
 
       const uploadedName = selectedFile.name;
 

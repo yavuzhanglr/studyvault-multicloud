@@ -31,7 +31,7 @@ def update_file_status(user_id, file_id, status, **attributes):
             "PK": f"USER#{user_id}",
             "SK": f"FILE#{file_id}",
         },
-        UpdateExpression="SET " + ", ".join(updates),
+        UpdateExpression="SET " + ", ".join(updates) + " REMOVE expiresAt",
         ExpressionAttributeNames=expression_names,
         ExpressionAttributeValues=expression_values,
         ConditionExpression="attribute_exists(PK) AND attribute_exists(SK)",

@@ -165,6 +165,7 @@ data "aws_iam_policy_document" "github_actions_permissions" {
       "dynamodb:UpdateTable",
       "dynamodb:DescribeContinuousBackups",
       "dynamodb:DescribeTimeToLive",
+      "dynamodb:UpdateTimeToLive",
       "dynamodb:ListTagsOfResource",
       "dynamodb:TagResource",
       "dynamodb:UntagResource"

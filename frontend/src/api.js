@@ -156,13 +156,11 @@ export async function uploadFile(instance, account, file) {
   );
 
   // Upload the actual file directly to private S3 storage.
-  const response = await fetch(uploadInfo.uploadUrl, {
-    method: "PUT",
-    headers: {
-      "Content-Type": file.type,
-    },
-    body: file,
-  });
+  if (!uploadInfo.uploadFields) throw new Error("Upload policy unavailable. Please try again after deployment.");
+  const form = new FormData();
+  for (const [key, value] of Object.entries(uploadInfo.uploadFields)) form.append(key, value);
+  form.append("file", file);
+  const response = await fetch(uploadInfo.uploadUrl, { method: "POST", body: form });
 
   if (!response.ok) {
     throw new Error(

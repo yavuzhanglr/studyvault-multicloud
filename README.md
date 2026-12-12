@@ -73,8 +73,8 @@ flowchart TD
     ApiLambda --> DB
     ApiLambda --> S3
     ApiLambda --> Secret
-    Web -->|"pre-signed PUT"| S3
-    S3 -->|"ObjectCreated:Put"| Processor
+    Web -->|"pre-signed POST"| S3
+    S3 -->|"ObjectCreated:*"| Processor
     Processor -->|"read object"| S3
     Processor -->|"status + SHA-256"| DB
 
@@ -92,7 +92,7 @@ flowchart TD
 | Application backend | AWS Lambda (`studyvault-api`) | Validates access tokens; handles task, file-metadata, and upload-URL operations. |
 | Database | Amazon DynamoDB (`studyvault-data`) | Stores user-partitioned tasks and uploaded-file metadata. |
 | Object storage | Private Amazon S3 bucket | Stores uploaded study materials; the browser uploads directly via short-lived pre-signed URLs. |
-| Event processing | AWS Lambda (`studyvault-file-processor`) | Triggered by S3 `ObjectCreated:Put`; checks size, computes SHA-256, updates file status. |
+| Event processing | AWS Lambda (`studyvault-file-processor`) | Triggered by S3 `ObjectCreated:*`; checks size, computes SHA-256, updates file status. |
 | Application secret | AWS Secrets Manager | Stores the Fernet key used to encrypt task titles and subjects. |
 | Analytics | Google Analytics 4 | Records page views and selected application events. |
 
@@ -137,7 +137,7 @@ flowchart TD
 
 - Microsoft Entra ID sign-in and sign-out.
 - User-specific task creation, completion, deletion, and persistence.
-- Study-material uploads for **PDF, TXT, DOCX, and PPTX** files (20 MB browser-side limit).
+- Study-material uploads for **PDF, TXT, DOCX, and PPTX** files (20 MiB browser and S3 policy limit).
 - Private S3 storage with short-lived pre-signed upload URLs.
 - Event-driven file-integrity processing with SHA-256 metadata and a `PROCESSED` / `FAILED` status.
 - Application-level encryption of task titles and subjects (Fernet; key in AWS Secrets Manager).
@@ -193,9 +193,9 @@ sequenceDiagram
 
     FE->>L: Request upload (file name, type) + Bearer token
     L->>D: Create file metadata record
-    L-->>FE: Short-lived pre-signed PUT URL
-    FE->>S: PUT file directly (no AWS credentials)
-    S-->>P: ObjectCreated:Put event
+    L-->>FE: Short-lived pre-signed POST policy
+    FE->>S: POST file directly (no AWS credentials)
+    S-->>P: ObjectCreated:* event
     P->>S: Read object
     P->>P: Check size, compute SHA-256
     P->>D: Update record → PROCESSED or FAILED (+ SHA-256)
@@ -353,7 +353,7 @@ The file-processor Lambda uses `TASKS_TABLE` and receives S3 object-created noti
 | Control | Detail |
 | ------- | ------ |
 | Private bucket | Uploads bucket is private; the public-access block is managed by Terraform. |
-| No AWS credentials in the browser | The browser only receives a short-lived pre-signed `PUT` URL. |
+| No AWS credentials in the browser | The browser only receives a short-lived pre-signed POST policy. |
 | Authenticated issuance | Upload URLs are issued only after Entra token validation; metadata is partitioned by user ID. |
 | Allowed types | The UI accepts PDF, TXT, DOCX, and PPTX files. |
 | Size limit | 20 MB enforced in the browser; the processor **independently re-checks** object size. |
@@ -575,3 +575,7 @@ The AWS IAM OIDC roles, Azure managed identities, federated credentials, and clo
 StudyVault currently provides **study-task management** and **private study-material storage** with **event-driven file-integrity processing**.
 
 It does **not** currently provide document text extraction, OCR, AI-generated summaries, or antivirus scanning.
+
+## Hardening update
+
+Uploads use an S3 POST policy with a 1–20 MiB size range. New incomplete upload metadata expires after 24 hours via DynamoDB TTL (deletion is asynchronous); completed and failed records retain their metadata. Existing incomplete records are not backfilled. API list queries paginate internally and omit storage keys. GA4 task events omit the subject. The API stage has default throttling. The encryption secret accepts either the existing single Fernet key or a JSON array of keys (newest first); do not remove old keys until all ciphertext has been migrated. Warm Lambda environments cache keys. See HARDENING.md for deployment prerequisites and remaining limitations.
