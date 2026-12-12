@@ -108,7 +108,8 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
 
     resources = [
-      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/aws/terraform.tfstate"
+      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/aws/terraform.tfstate",
+      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/azure/terraform.tfstate"
     ]
   }
 
@@ -125,7 +126,8 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
 
     resources = [
-      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/aws/terraform.tfstate.tflock"
+      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/aws/terraform.tfstate.tflock",
+      "arn:aws:s3:::studyvault-tfstate-c1c04c99/studyvault/azure/terraform.tfstate.tflock"
     ]
   }
 
