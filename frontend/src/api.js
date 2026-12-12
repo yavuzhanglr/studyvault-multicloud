@@ -28,7 +28,8 @@ async function getAccessToken(instance, account) {
     console.error("Could not acquire API access token:", error);
 
     throw new Error(
-      "Unable to obtain an API access token. Please sign out and sign in again."
+  "Unable to obtain an API access token. Please sign out and sign in again.",
+    { cause: error }
     );
   }
 }
@@ -61,7 +62,10 @@ async function apiRequest(instance, account, path, options = {}) {
     });
   } catch (error) {
     console.error("API network error:", error);
-    throw new Error("Could not connect to the StudyVault API.");
+    throw new Error(
+      "Could not connect to the StudyVault API.",
+      { cause: error }
+    );
   }
 
   const data = await response.json().catch(() => ({}));

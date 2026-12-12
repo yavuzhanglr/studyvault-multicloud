@@ -168,22 +168,16 @@ function App() {
   );
 
   // Load tasks and files whenever the authenticated account changes.
-  useEffect(() => {
-    let cancelled = false;
+useEffect(() => {
+  let cancelled = false;
 
-    if (!isAuthenticated || !account) {
-      setTasks([]);
-      setFiles([]);
-      setTasksLoading(false);
-      setFilesLoading(false);
-      setTaskError("");
-      setFileError("");
-      setSelectedFile(null);
+  if (!isAuthenticated || !account) {
+    return;
+  }
 
-      return () => {
-        cancelled = true;
-      };
-    }
+  // Defer state updates until after the effect has completed.
+  Promise.resolve().then(() => {
+    if (cancelled) return;
 
     setTasksLoading(true);
     setFilesLoading(true);
@@ -229,11 +223,12 @@ function App() {
           setFilesLoading(false);
         }
       });
+  });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated, accountKey, instance]);
+  return () => {
+    cancelled = true;
+  };
+}, [isAuthenticated, account, instance]);
 
   // Automatically poll file processing status.
   // Poll every 2.5 seconds while at least one file is UPLOADING.
@@ -347,10 +342,17 @@ function App() {
 
       instance.setActiveAccount(null);
 
-      // Clear account-specific data from the screen.
-      setTasks([]);
-      setFiles([]);
-      setSelectedFile(null);
+      // Clear account-specific data and loading state.
+setTasks([]);
+setFiles([]);
+
+setTasksLoading(false);
+setFilesLoading(false);
+
+setTaskError("");
+setFileError("");
+
+setSelectedFile(null);
 
       setAuthMessage(
         "You have successfully signed out of Microsoft."
