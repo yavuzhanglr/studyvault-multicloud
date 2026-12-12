@@ -22,6 +22,7 @@ resource "aws_dynamodb_table" "studyvault" {
 
   tags = {
     Project = "StudyVault"
+    Demo    = "pipeline-run"
   }
 }
 
