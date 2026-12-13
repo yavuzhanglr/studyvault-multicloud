@@ -16,6 +16,14 @@ API Gateway CORS permits the Azure frontend origin and the local Vite origin (`h
 ## Demo video
 [Watch the StudyVault project demonstration on YouTube](https://www.youtube.com/watch?v=emRPUegMaCQ).
 
+## Cost
+
+<img width="722" height="450" alt="image" src="https://github.com/user-attachments/assets/08ec09bf-c0cb-4307-bc48-756941304e97" />
+
+<img width="2227" height="666" alt="image" src="https://github.com/user-attachments/assets/a2aa8049-78f6-4e36-8a93-712a0cc45aee" />
+
+
+
 ## Table of contents
 
 - [Architecture](#architecture)
